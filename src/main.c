@@ -3,6 +3,7 @@
 #include "inimigo.h"
 #include "placar.h"
 #include "raylib.h"
+#include "rlgl.h"
 #include "raymath.h"
 #include <math.h>
 
@@ -57,7 +58,7 @@ typedef struct {
 
 typedef struct {
     Texture2D cenario, luzFixa, luzLeon;
-    RenderTexture2D luzTela;
+    RenderTexture2D luzTela, tela;
     Music musica;
     bool temMusica;
     Texture2D correr[NUM_ARMAS][8], tiro[NUM_ARMAS][6], parado[IDLE_FRAMES];
@@ -122,6 +123,8 @@ static int recursos_carregar(Recursos *r)
     r->luzLeon = LoadTextureFromImage(gradiente);
     UnloadImage(gradiente);
     r->luzTela = LoadRenderTexture(TELA_L, TELA_A);
+    r->tela = LoadRenderTexture(TELA_L, TELA_A);
+    SetTextureFilter(r->tela.texture, TEXTURE_FILTER_BILINEAR);
     if (IsAudioDeviceReady()) {
         r->musica = LoadMusicStream(MUSICA_PATH);
         r->temMusica = IsMusicValid(r->musica);
@@ -142,6 +145,7 @@ static void recursos_descarregar(Recursos *r)
     UnloadTexture(r->luzFixa);
     UnloadTexture(r->luzLeon);
     UnloadRenderTexture(r->luzTela);
+    UnloadRenderTexture(r->tela);
     if (r->temMusica) {
         StopMusicStream(r->musica);
         UnloadMusicStream(r->musica);
@@ -151,6 +155,45 @@ static void recursos_descarregar(Recursos *r)
         descarregar_serie(r->tiro[a], 6);
     }
     descarregar_serie(r->parado, IDLE_FRAMES);
+}
+
+static Rectangle destino_tela(void)
+{
+    float largura = (float)GetScreenWidth();
+    float altura = (float)GetScreenHeight();
+    float escala = fminf(largura / TELA_L, altura / TELA_A);
+    float w = TELA_L * escala;
+    float h = TELA_A * escala;
+
+    return (Rectangle){(largura - w) / 2.0f, (altura - h) / 2.0f, w, h};
+}
+
+static void tela_sincronizar(void)
+{
+    Rectangle d = destino_tela();
+
+    SetMouseOffset(-(int)d.x, -(int)d.y);
+    SetMouseScale(TELA_L / d.width, TELA_A / d.height);
+}
+
+static void quadro_iniciar(const Recursos *r)
+{
+    BeginTextureMode(r->tela);
+    ClearBackground(BLACK);
+}
+
+static void quadro_finalizar(const Recursos *r)
+{
+    Rectangle d = destino_tela();
+
+    EndTextureMode();
+    BeginDrawing();
+    ClearBackground(BLACK);
+    rlSetBlendFactors(RL_ONE, RL_ZERO, RL_FUNC_ADD);
+    BeginBlendMode(BLEND_CUSTOM);
+    DrawTexturePro(r->tela.texture, (Rectangle){0, 0, TELA_L, -TELA_A}, d, (Vector2){0, 0}, 0, WHITE);
+    EndBlendMode();
+    EndDrawing();
 }
 
 static void centro(const char *txt, int y, int tam, Color cor)
@@ -241,8 +284,7 @@ static void menu_desenhar(const Jogo *j, const Recursos *r)
     const char *desc = j->dificil ? "Difícil: os inimigos causam mais dano e são mais rápidos"
                                   : "Normal: a experiência padrão do jogo";
 
-    BeginDrawing();
-    ClearBackground(BLACK);
+    quadro_iniciar(r);
     DrawTextureRec(r->cenario, (Rectangle){sx, sy, TELA_L, TELA_A}, (Vector2){0, 0}, (Color){80, 80, 95, 255});
     DrawRectangle(0, 0, TELA_L, TELA_A, Fade(BLACK, 0.55f));
     DrawRectangleGradientV(0, 0, TELA_L, 200, BLACK, (Color){0, 0, 0, 0});
@@ -267,8 +309,8 @@ static void menu_desenhar(const Jogo *j, const Recursos *r)
         DrawText(txt, (int)(caixa.x + (caixa.width - MeasureText(txt, 28)) / 2), (int)caixa.y + 12, 28, cor);
     }
     centro(desc, 530, 18, j->dificil ? ORANGE : LIGHTGRAY);
-    centro("W/S ou setas: navegar   |   ENTER: selecionar   |   A/D: mudar dificuldade   |   o mouse também funciona", TELA_A - 30, 16, GRAY);
-    EndDrawing();
+    centro("W/S ou setas: navegar   |   ENTER: selecionar   |   A/D: mudar dificuldade   |   o mouse também funciona   |   F11: tela cheia", TELA_A - 30, 16, GRAY);
+    quadro_finalizar(r);
 }
 
 static const char *formatar_tempo(float t)
@@ -307,12 +349,11 @@ static void creditos_atualizar(Jogo *j, float dt)
     j->creditosY = fmaxf(j->creditosY - vel * dt, parada);
 }
 
-static void creditos_desenhar(const Jogo *j)
+static void creditos_desenhar(const Jogo *j, const Recursos *r)
 {
     float y = j->creditosY;
 
-    BeginDrawing();
-    ClearBackground(BLACK);
+    quadro_iniciar(r);
     for (int k = 0; k < NUM_LINHAS_CREDITOS; k++) {
         const LinhaCredito *l = &LINHAS_CREDITOS[k];
 
@@ -331,7 +372,7 @@ static void creditos_desenhar(const Jogo *j)
     DrawRectangleGradientV(0, 0, TELA_L, 90, BLACK, (Color){0, 0, 0, 0});
     DrawRectangleGradientV(0, TELA_A - 90, TELA_L, 90, (Color){0, 0, 0, 0}, BLACK);
     centro("ENTER - voltar ao menu   |   ESC - sair   |   segure ESPACO para acelerar", TELA_A - 30, 16, GRAY);
-    EndDrawing();
+    quadro_finalizar(r);
 }
 
 static void mover_leon(Jogador *leon)
@@ -534,15 +575,14 @@ static void jogo_desenhar(const Jogo *j, const Jogador *leon, const Camera2D *ca
 {
     desenhar_luz(leon, cam, r);
 
-    BeginDrawing();
-    ClearBackground(BLACK);
+    quadro_iniciar(r);
     desenhar_mundo(leon, cam, r);
     BeginBlendMode(BLEND_MULTIPLIED);
     DrawTextureRec(r->luzTela.texture, (Rectangle){0, 0, TELA_L, -TELA_A}, (Vector2){0, 0}, WHITE);
     EndBlendMode();
     inimigos_desenhar_vidas(*cam);
     desenhar_hud(j, leon, cam);
-    EndDrawing();
+    quadro_finalizar(r);
 }
 
 int main(void)
@@ -552,10 +592,13 @@ int main(void)
     Jogador leon = {.pos = {INICIO_X, INICIO_Y}, .vida = VIDA_MAX, .arma = 1, .direita = 1};
     Camera2D cam = {.offset = {TELA_L / 2.0f, TELA_A / 2.0f}, .zoom = ZOOM_CAMERA};
 
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE);
     InitWindow(TELA_L, TELA_A, "Resident Night");
+    SetWindowMinSize(TELA_L / 2, TELA_A / 2);
     InitAudioDevice();
     SetTargetFPS(60);
     ChangeDirectory(GetApplicationDirectory());
+    ToggleBorderlessWindowed();
 
     if (!mapa_carregar()) {
         TraceLog(LOG_ERROR, "Colisao nao encontrada: %s", MAPA_COLISAO_PATH);
@@ -575,6 +618,10 @@ int main(void)
     while (!jogo.sair && !WindowShouldClose()) {
         float dt = GetFrameTime();
 
+        if (IsKeyPressed(KEY_F11)) {
+            ToggleBorderlessWindowed();
+        }
+        tela_sincronizar();
         if (rec.temMusica) {
             UpdateMusicStream(rec.musica);
         }
@@ -586,7 +633,7 @@ int main(void)
         } else if (jogo.estado == CREDITOS) {
             creditos_atualizar(&jogo, dt);
             if (jogo.estado == CREDITOS) {
-                creditos_desenhar(&jogo);
+                creditos_desenhar(&jogo, &rec);
             }
         } else {
             jogo_atualizar(&jogo, &leon, &cam, &rec, dt);
